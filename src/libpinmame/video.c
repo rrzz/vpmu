@@ -12,6 +12,8 @@
 #include "mamedbg.h"
 //#include "blit.h"
 #include "video.h"
+void vpmu_trace(const char *fmt, ...);
+void vpmu_prof_tick(void);
 //#include "window.h"
 #include "rc.h"
 #include <unistd.h>
@@ -494,6 +496,34 @@ void throttle_speed_part(int part, int totalparts)
 	if (ticks_per_sleep_msec == 0)
 		ticks_per_sleep_msec = (double)cps / 1000.;
 
+	// VPMU analysis (VPMU_ABSCLOCK=<max debt ms>): pace whole frames on an absolute schedule so audio production matches the wall clock.
+	// A late frame is followed by shorter ones until the schedule is met again; only a debt over the limit moves the schedule.
+	{
+		static int abs_mode = -1, abs_init = 0; static cycles_t abs_base; static double abs_n;
+		if (abs_mode < 0) { const char *e = getenv("VPMU_ABSCLOCK"); abs_mode = e ? atoi(e) : 0; }
+		if (abs_mode > 0 && totalparts == 1)
+		{
+			if (!abs_init) { abs_base = curr; abs_n = 0.; abs_init = 1; }
+			abs_n += 1.;
+			target = abs_base + (cycles_t)(abs_n * (double)cps / video_fps);
+			if (curr - target > (cycles_t)((double)cps * abs_mode / 1000.))
+			{
+				vpmu_trace("TR %.0f", (double)(curr - target) * 1e6 / (double)cps);
+				abs_base += curr - target;
+				target = curr;
+			}
+			else if (curr - target > 0)
+				vpmu_trace("TL %.0f", (double)(curr - target) * 1e6 / (double)cps);
+			while (curr - target < 0)
+			{
+				uOverSleep((UINT64)((target - curr) * 1000 / ticks_per_sleep_msec));
+				curr = osd_cycles();
+			}
+			profiler_mark(PROFILER_END);
+			return;
+		}
+	}
+
 	// Adjust target for sound catchup
 	if (g_iThrottleAdj)
 	{
@@ -564,6 +594,7 @@ void throttle_speed_part(int part, int totalparts)
 		// The adjustment here is simply the amount of real time by
 		// which we're behind schedule.  Add this to the base time,
 		// since the real time for this frame is later than we expected.
+		vpmu_trace("TB %.0f", (double)(curr - target) * 1e6 / (double)cps);
 		this_frame_base += curr - target;
 	}
 
@@ -642,6 +673,8 @@ static void update_timing()
 		else                 { throttle = 0; time_fence_bypass = 1; }
 	}
 
+	vpmu_prof_tick();
+	vpmu_trace("U %d %d %d", throttle, fastfrms, game_is_paused);
 	// if we're throttling, synchronize
 	if (throttle || game_is_paused)
 		throttle_speed();

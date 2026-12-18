@@ -1,0 +1,66 @@
+# Performance study only (branch perf-instr of a fork): the emulator library and the plugin for Windows x64, built as
+# vpmu.yml builds them (same generator, options and dynarmic commit), and nothing else - no ANGLE, viewer, app,
+# installer or other platform.
+name: perf-instr
+
+on:
+  push:
+    branches: [perf-instr]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DYNARMIC_REPO: https://github.com/VPMUnleashed/dynarmic.git
+  DYNARMIC_SHA: 9b0083fe7188e0fc3c25777dd62df8dc40870389
+
+jobs:
+  build:
+    name: Windows x64 (library and plugin only)
+    if: github.repository != 'VPMUnleashed/vpmu'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep files as committed (the configure step checks dynarmic's fixes with git apply)
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v6
+
+      - name: dynarmic
+        run: |
+          git init -q _deps/dynarmic
+          cd _deps/dynarmic
+          git remote add origin "$DYNARMIC_REPO"
+          git fetch -q --depth 1 origin "$DYNARMIC_SHA"
+          git checkout -q FETCH_HEAD
+          git submodule update --init externals/fmt externals/mcl externals/robin-map externals/xbyak \
+                                      externals/zycore externals/zydis externals/oaknut
+
+      - name: Configure
+        run: |
+          deps="$(cygpath -m "$PWD/_deps")"
+          cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DBUILD_STATIC=OFF -DPINMAME_VPMU=ON -DPINMAME_SPIKE2=ON \
+                -DPINMAME_CGC=ON -DSPIKE2_DYNARMIC_DIR="$deps/dynarmic" -DCGC_DYNARMIC_DIR="$deps/dynarmic" \
+                -DCMAKE_SHARED_LINKER_FLAGS="-MAP"  # a map file, to name the profiler's addresses
+
+      - name: Build
+        run: cmake --build build --config Release --target vpmu_plugin -- -m
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vpmu-perf-instr-windows-x64
+          path: |
+            build/Release/vpmu64.dll
+            build/Release/plugin-vpmu64.dll
+            build/Release/plugin.cfg
+            build/Release/*.map
+          if-no-files-found: error
+          retention-days: 7

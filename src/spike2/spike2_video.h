@@ -86,6 +86,16 @@ private:
 	spike2_h264::picture m_picture;
 	std::vector<uint8_t> m_annexb;
 
+	// Decoding ahead (VPMU_VIDEO_AHEAD=<pictures>): a thread of the clip's own decodes the next pictures while the machine
+	// runs, so decode_next() only copies one that is ready. The pictures and their order are the same; only the decoder,
+	// which is touched by that thread alone once it runs, works off the machine's thread.
+	struct ahead_state;
+	std::unique_ptr<ahead_state> m_ahead_state;
+	bool decode_sync(uint8_t *out, uint64_t &pts_ns);
+	void seek_sync(uint64_t ns);
+	void stop_ahead();
+	void ahead_main();
+
 	bool parse(std::string &error);
 	void feed(size_t index);
 	void take(const spike2_h264::picture &picture, uint8_t *out, uint64_t &pts_ns);

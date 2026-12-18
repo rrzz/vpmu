@@ -641,6 +641,7 @@ extern "C" int osd_start_audio_stream(const int stereo)
  * osd_update_audio_stream
  ******************************************************/
 
+extern "C" void vpmu_trace(const char *fmt, ...);
 extern "C" int osd_update_audio_stream(INT16* p_buffer)
 {
    if (msgLocals.registered)
@@ -665,8 +666,10 @@ extern "C" int osd_update_audio_stream(INT16* p_buffer)
       audioUpdate->buffer = new uint8_t[audioUpdate->bufferSize];
       memcpy(audioUpdate->buffer, isFloat ? static_cast<const void*>(mixer_float_buffer()) : static_cast<const void*>(p_buffer), audioUpdate->bufferSize);
 
+      vpmu_trace("AP %d %d", samplesThisFrame, (int)Machine->sample_rate);
       msgLocals.msgApi->RunOnMainThread(msgLocals.endpointId, 0, [](void* userData) {
          AudioUpdateMsg* msg = static_cast<AudioUpdateMsg*>(userData);
+         vpmu_trace("AM %d %d %d", (int)msg->bufferSize, (int)msg->channelFormat, (int)msg->sampleFormat);
          msgLocals.msgApi->BroadcastMsg(msgLocals.endpointId, msgLocals.onAudioUpdateId, msg);
          delete[] msg->buffer;
          delete msg;
@@ -1709,6 +1712,7 @@ PINMAMEAPI void PinmameSetModOutputType(const int output, const int no, const PI
 
 PINMAMEAPI void PinmameSetTimeFence(const double timeInS)
 {
+	vpmu_trace("FS %.6f", timeInS);
 	vp_setTimeFence(timeInS);
 }
 

@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "driver.h"
+void vpmu_trace(const char *fmt, ...); /* VPMU_TRACE analysis */
 #include "timer.h"
 #include "state.h"
 #include "video.h"
@@ -888,6 +889,85 @@ void cpunum_set_halt_line(int cpunum, int state)
 #endif
 #include <windows.h>
 static HANDLE time_fence_semaphore = NULL;
+#include <stdarg.h>
+void vpmu_trace(const char *fmt, ...)
+{
+	static int init = 0; static FILE *f = NULL; static double inv = 0.; static unsigned n = 0;
+	char line[256]; int k; LARGE_INTEGER c; va_list a;
+	if (!init) { const char *p = getenv("VPMU_TRACE"); LARGE_INTEGER fr; QueryPerformanceFrequency(&fr); inv = 1e6 / (double)fr.QuadPart;
+		if (p && *p) { f = fopen(p, "w"); if (f) setvbuf(f, NULL, _IOFBF, 1 << 20); } init = 1; }
+	if (!f) return;
+	QueryPerformanceCounter(&c);
+	k = snprintf(line, sizeof(line), "%.0f ", (double)c.QuadPart * inv);
+	va_start(a, fmt); k += vsnprintf(line + k, sizeof(line) - k - 2, fmt, a); va_end(a);
+	if (k > (int)sizeof(line) - 2) k = sizeof(line) - 2;
+	line[k] = '\n'; line[k + 1] = 0;
+	fputs(line, f);
+	if ((++n & 1023) == 0) fflush(f);
+}
+
+// VPMU analysis (VPMU_PROF=<file>): sample the emulation thread every millisecond. Nothing is unwound while the thread is suspended
+// (the unwinder's locks could be held by it): its program counter and the top of its stack are copied, and the stack words that
+// point into this library are kept as likely return addresses.
+#include <tlhelp32.h>
+static HANDLE vprof_target; static FILE *vprof_f; static DWORD64 vprof_lo, vprof_hi;
+static void vprof_modules(void)
+{
+	HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0); MODULEENTRY32 me; me.dwSize = sizeof(me);
+	if (snap == INVALID_HANDLE_VALUE) return;
+	if (Module32First(snap, &me)) do fprintf(vprof_f, "M %llx %lx %s\n", (unsigned long long)(DWORD64)me.modBaseAddr, (unsigned long)me.modBaseSize, me.szModule); while (Module32Next(snap, &me));
+	CloseHandle(snap);
+}
+static DWORD WINAPI vprof_main(LPVOID unused)
+{
+	LARGE_INTEGER fr, c; unsigned n = 0; static DWORD64 stack[512];
+	QueryPerformanceFrequency(&fr);
+	vprof_modules();
+	for (;;)
+	{
+		CONTEXT ctx; SIZE_T got = 0; int ok;
+		Sleep(1);
+		if (SuspendThread(vprof_target) == (DWORD)-1) break;
+		ctx.ContextFlags = CONTEXT_CONTROL;
+		ok = GetThreadContext(vprof_target, &ctx);
+		if (ok) ReadProcessMemory(GetCurrentProcess(), (LPCVOID)ctx.Rsp, stack, sizeof(stack), &got);
+		ResumeThread(vprof_target);
+		if (!ok) continue;
+		QueryPerformanceCounter(&c);
+		fprintf(vprof_f, "%.0f %llx", (double)c.QuadPart * 1e6 / (double)fr.QuadPart, (unsigned long long)ctx.Rip);
+		{ SIZE_T i; int k = 0; for (i = 0; i < got / 8 && k < 14; i++) if (stack[i] >= vprof_lo && stack[i] < vprof_hi) { fprintf(vprof_f, " %llx", (unsigned long long)stack[i]); k++; } }
+		fputc('\n', vprof_f);
+		if ((++n & 0xfff) == 0) { fflush(vprof_f); if ((n & 0x7fff) == 0) vprof_modules(); }
+	}
+	return 0;
+}
+unsigned long long vpmu_thread_cycles(void)
+{
+	// looked up by name: this file asks windows.h for an API level older than the function
+	typedef BOOL (WINAPI *cycle_fn)(HANDLE, unsigned long long *);
+	static cycle_fn fn = NULL; static int looked = 0;
+	unsigned long long c = 0;
+	if (!looked) { looked = 1; fn = (cycle_fn)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "QueryThreadCycleTime"); }
+	if (fn) fn(GetCurrentThread(), &c);
+	return c;
+}
+
+void vpmu_prof_tick(void)
+{
+	static int init = 0; const char *p; HMODULE self = NULL;
+	if (init) return;
+	init = 1;
+	p = getenv("VPMU_PROF");
+	if (!p || !*p || !(vprof_f = fopen(p, "w"))) return;
+	setvbuf(vprof_f, NULL, _IOFBF, 1 << 20);
+	{ MEMORY_BASIC_INFORMATION mbi; if (VirtualQuery((LPCVOID)&vpmu_prof_tick, &mbi, sizeof(mbi))) self = (HMODULE)mbi.AllocationBase; }
+	if (!self) return;
+	vprof_lo = (DWORD64)self;
+	vprof_hi = vprof_lo + ((PIMAGE_NT_HEADERS)((BYTE *)self + ((PIMAGE_DOS_HEADER)self)->e_lfanew))->OptionalHeader.SizeOfImage;
+	fprintf(vprof_f, "B %llx %llx\n", (unsigned long long)vprof_lo, (unsigned long long)vprof_hi);
+	DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &vprof_target, 0, FALSE, DUPLICATE_SAME_ACCESS);
+	CreateThread(NULL, 0, vprof_main, NULL, 0, NULL);
+}
 
 int time_fence_is_supported()
 {
@@ -1100,10 +1180,12 @@ static void cpu_timeslice(void)
 			if (now - options.time_fence - time_fence_global_offset >= 1.0)
 			{
 				// We are ahead by a large amount: realign external clock
+				vpmu_trace("FR %.6f", now - options.time_fence - time_fence_global_offset);
 				time_fence_global_offset = now - options.time_fence;
 			}
-			else if (time_fence_wait(0.250))
+			else if ((vpmu_trace("FB %.6f", now - options.time_fence - time_fence_global_offset), time_fence_wait(0.250)))
 			{
+				vpmu_trace("FE 1");
 				// We waited and received a new time fence, but if we are still ahead of it, just return
 				if (now - options.time_fence - time_fence_global_offset >= 0.)
 					return;
@@ -1111,8 +1193,21 @@ static void cpu_timeslice(void)
 			else
 			{
 				// We waited and did not receive a new time fence, but timed out or just received an OS message, then just return
+				vpmu_trace("FE 0");
 				mame_pause(1); // we timed-out to get there, so we are stuck waiting for master clock: suspend sound (buffer would loop) and give user feedback (dimmed rendering)
 				return;
+			}
+		}
+		else
+		{
+			// VPMU analysis (VPMU_FENCE_MAXLAG_MS): the emulation is behind the host's clock. Nothing paces it here, so it would run flat out
+			// until it has caught up (seconds of audio in a burst after a slow boot or a stall). Past the limit, give the debt up instead.
+			static double maxlag = -1.;
+			if (maxlag < 0.) { const char *e = getenv("VPMU_FENCE_MAXLAG_MS"); maxlag = e ? atof(e) / 1000. : 0.; }
+			if (maxlag > 0. && options.time_fence + time_fence_global_offset - now > maxlag)
+			{
+				vpmu_trace("FL %.6f", options.time_fence + time_fence_global_offset - now);
+				time_fence_global_offset = now - options.time_fence;
 			}
 		}
 		mame_pause(0);

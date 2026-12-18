@@ -555,8 +555,26 @@ bool spike2_linux::start(const config &cfg, std::string &error)
 
 
 
+extern "C" void vpmu_trace(const char *fmt, ...);
+extern "C" unsigned long long vpmu_thread_cycles(void);
+static uint64_t g_swi_ns, g_swi_n;
+#include <unordered_map>
+struct agg_entry { uint64_t ns = 0, n = 0; std::string name; };
+static std::unordered_map<uint64_t, agg_entry> g_agg; // per run() call: host time by call and thread
+static uint64_t thread_cycles() { return vpmu_thread_cycles(); }
+
 spike2_linux::status spike2_linux::run(int cycles)
 {
+	// VPMU analysis. The CPU is a fixed 1 GHz: a busy game asks the host for 1,000 M instructions a second, and a host that
+	// cannot deliver them falls behind real time (sound gaps, late switches). VPMU_CPU_ELASTIC=<percent> lets the emulated CPU
+	// slow down instead: once a call has used more than that share of the real time its cycles stand for, the rest of the
+	// time is charged to the running thread without executing it, as a slower CPU would.
+	static int elastic = -1;
+	if (elastic < 0) { const char *e = std::getenv("VPMU_CPU_ELASTIC"); elastic = e ? std::atoi(e) : 0; }
+	const auto host_start = std::chrono::steady_clock::now();
+	uint64_t ran = 0, stolen = 0, slept = 0; int runnable_max = 0;
+	const uint64_t swi_ns0 = g_swi_ns, swi_n0 = g_swi_n, tc0 = thread_cycles();
+	for (auto &e : g_agg) { e.second.ns = 0; e.second.n = 0; }
 	// a thread keeps the CPU for at most this long before the next runnable one gets it
 	constexpr int QUANTUM = 500000;
 	int64_t budget = cycles;
@@ -573,11 +591,31 @@ spike2_linux::status spike2_linux::run(int cycles)
 			m_cycles += idle;
 			m_idle_cycles += idle;
 			budget -= int64_t(idle);
+			slept += idle;
 			continue;
 		}
 		switch_to(*t);
+		const auto q0 = std::chrono::steady_clock::now(); const uint64_t qs0 = g_swi_ns;
 		int used = m_cpu.run(int(std::min<int64_t>(budget, QUANTUM)));
+		{
+			const int64_t q_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - q0).count();
+			// Q <host microseconds> <of which in calls> <cycles executed> <thread>
+			if (q_us > 4000) vpmu_trace("Q %lld %llu %d %s", (long long)q_us, (unsigned long long)((g_swi_ns - qs0) / 1000), used, t->name.c_str());
+		}
 		if (used < 1) used = 1;
+		ran += uint64_t(used);
+		if (elastic > 0)
+		{
+			// guest time that the host time spent so far stands for
+			const int64_t host_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - host_start).count();
+			const int64_t due = int64_t(double(host_ns) * m_cfg.clock_hz / 1e9 * 100. / elastic);
+			const int64_t done = int64_t(cycles) - budget + used;
+			if (due > done)
+			{
+				const int64_t extra = std::min<int64_t>(due - done, budget - used);
+				if (extra > 0) { used += int(extra); stolen += uint64_t(extra); }
+			}
+		}
 		m_cycles += uint64_t(used);
 		t->cycles += uint64_t(used);
 		budget -= used;
@@ -587,6 +625,20 @@ spike2_linux::status spike2_linux::run(int cycles)
 			// kernel does on pre-v6 CPUs, so another thread's write in between is not lost
 			if (t->ctx.r[15] - 0xffff0fc0u < 0xcu) t->ctx.r[15] = 0xffff0fc0u;
 		}
+	}
+	{
+		const int64_t host_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - host_start).count();
+		for (const auto &th : m_threads) if (th->st == thread::state::runnable) runnable_max++;
+		// R <cycles asked> <cycles executed> <cycles idle> <cycles charged without executing> <host microseconds> <runnable threads at the end>
+		if (host_us > 3000) {
+			std::vector<const agg_entry *> top;
+			for (const auto &e : g_agg) if (e.second.n) top.push_back(&e.second);
+			std::sort(top.begin(), top.end(), [](const agg_entry *a, const agg_entry *b) { return a->ns > b->ns; });
+			for (size_t i = 0; i < top.size() && i < 6; i++) vpmu_trace("C %llu %llu %s", (unsigned long long)(top[i]->ns / 1000), (unsigned long long)top[i]->n, top[i]->name.c_str());
+		}
+		// ... <host microseconds in calls> <calls> <CPU cycles this thread really got>
+		if (host_us > 4000 || stolen) vpmu_trace("R %d %llu %llu %llu %lld %d %llu %llu %llu", cycles, (unsigned long long)ran, (unsigned long long)slept, (unsigned long long)stolen, (long long)host_us, runnable_max,
+			(unsigned long long)((g_swi_ns - swi_ns0) / 1000), (unsigned long long)(g_swi_n - swi_n0), (unsigned long long)(thread_cycles() - tc0));
 	}
 	return m_status;
 }
@@ -918,6 +970,30 @@ void spike2_linux::exit_thread(int32_t code, std::string &note)
 void spike2_linux::on_swi(uint32_t comment)
 {
 	if (m_status != status::running) { m_cpu.end_slice(); return; }
+	// VPMU analysis: host time spent serving the game's system and library calls
+	struct swi_timer {
+		spike2_linux &os; uint32_t comment, r7; std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+		~swi_timer() {
+			const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+			g_swi_ns += uint64_t(ns); g_swi_n++;
+			{
+				const uint32_t key = spike2_hle::is_hle(comment) ? comment : 0x1000000u | (comment ? comment - 0x900000 : r7);
+				agg_entry &e = g_agg[key];
+				e.ns += uint64_t(ns); e.n++;
+				if (e.name.empty()) {
+					if (spike2_hle::is_hle(comment)) e.name = "hle:" + os.m_hle.name_of(comment);
+					else { const char *c = name_of(key & 0xffffff); e.name = c ? c : "syscall" + std::to_string(key & 0xffffff); }
+					for (char &ch : e.name) if (ch == ' ') ch = '_';
+				}
+			}
+			if (ns > 2000000) {
+				std::string n;
+				if (spike2_hle::is_hle(comment)) n = "hle:" + os.m_hle.name_of(comment);
+				else { const uint32_t nr = comment ? comment - 0x900000 : r7; const char *c = name_of(nr); n = c ? c : "syscall" + std::to_string(nr); }
+				vpmu_trace("H %lld %s %s", (long long)(ns / 1000), n.c_str(), os.m_current ? os.m_current->name.c_str() : "?");
+			}
+		}
+	} swi_timer_{ *this, comment, m_cpu.reg(7) };
 	if (comment >= HOOK_SVC && comment < HOOK_SVC + m_hooks.size()) {
 		const uint32_t at = m_hooks[comment - HOOK_SVC];
 		char t[96];
