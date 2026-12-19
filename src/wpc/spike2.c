@@ -1159,6 +1159,20 @@ static MACHINE_INIT(spike2)
   }
   spike2_pinmame_set_model(spike2_game()->model);
   spike2_parent_coil_numbers();
+  {
+    /* the blocks translated in earlier runs, kept beside the NVRAM as <set>.jit.nv, to translate ahead */
+    char name[64];
+    mame_file *file;
+    snprintf(name, sizeof(name), "%s.jit", Machine->gamedrv->name);
+    file = mame_fopen(name, 0, FILETYPE_NVRAM, 0);
+    if (file) {
+      const UINT64 size = mame_fsize(file);
+      UINT8 *block = size && size < (128u << 20) ? (UINT8 *)malloc((size_t)size) : NULL;
+      if (block) spike2_pinmame_set_blocks(block, (unsigned)mame_fread(file, block, (size_t)size));
+      free(block);
+      mame_fclose(file);
+    }
+  }
   if (!spike2_pinmame_start(spike2_game()->folder, spike2_game()->boards, files, count, set, nvBlock, nvSize, error, sizeof(error))) {
     usrintf_showmessage_secs(30, "Spike 2: the game program does not start: %s", error);
     return;
@@ -1189,6 +1203,22 @@ static MACHINE_STOP(spike2)
       } else
         free(block);
     }
+  }
+  {
+    /* the list of translated blocks, when this run added to it */
+    const unsigned size = spike2_pinmame_blocks(NULL, 0);
+    UINT8 *block = size ? (UINT8 *)malloc(size) : NULL;
+    if (block && spike2_pinmame_blocks(block, size) == size) {
+      char name[64];
+      mame_file *file;
+      snprintf(name, sizeof(name), "%s.jit", Machine->gamedrv->name);
+      file = mame_fopen(name, 0, FILETYPE_NVRAM, 1);
+      if (file) {
+        mame_fwrite(file, block, size);
+        mame_fclose(file);
+      }
+    }
+    free(block);
   }
   locals.running = 0;
   core_swChangedHook = NULL;

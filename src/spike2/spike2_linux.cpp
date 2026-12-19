@@ -627,6 +627,12 @@ spike2_linux::status spike2_linux::run(int cycles)
 		}
 	}
 	{
+		// VPMU analysis (VPMU_JITWARM): a slice that took well under its real time leaves room to translate ahead
+		const int64_t slice_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - host_start).count();
+		const int64_t real_us = int64_t(double(cycles) * 1e6 / m_cfg.clock_hz);
+		if (m_status == status::running) m_cpu.warm(slice_us * 2 < real_us ? int(real_us * 3 / 10) : 0, m_cycles / uint64_t(m_cfg.clock_hz / 1000.));
+	}
+	{
 		const int64_t host_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - host_start).count();
 		for (const auto &th : m_threads) if (th->st == thread::state::runnable) runnable_max++;
 		// R <cycles asked> <cycles executed> <cycles idle> <cycles charged without executing> <host microseconds> <runnable threads at the end>

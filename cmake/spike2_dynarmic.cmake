@@ -3,6 +3,8 @@
 #    0001  constant propagation keeps a flag-setting AND/EOR/OR or NOT: folding one away handed
 #          its GetNZCVFromOp an op it cannot take flags from (an assert, so a crash)
 #    0002  the A32 NEON VADDHN, VRADDHN, VSUBHN and VRSUBHN (a466015 has them commented out)
+#    0003  (performance study) x64 only: a hook that reports each translated A32 block, and a call that
+#          translates a block ahead of its first run
 #  When the build is configured each one is checked on the checkout (git apply): one that is there
 #  is left alone, one that is not is applied, one that fits neither way stops the configure.
 # ---------------------------------------------------------------------------

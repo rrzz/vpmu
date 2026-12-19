@@ -9,7 +9,11 @@
 #include "dynarmic/interface/A32/coprocessor.h"
 #include "dynarmic/interface/exclusive_monitor.h"
 
+#include <chrono>
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <unordered_set>
 #include <cstring>
 #include <vector>
 
@@ -183,7 +187,36 @@ struct spike2_cpu::jit_holder
 {
 	Dynarmic::ExclusiveMonitor monitor{ 1 };
 	std::unique_ptr<Dynarmic::A32::Jit> jit;
+
+	// Translating ahead (see spike2_cpu.h): the blocks known from earlier runs and this one, the ones still to translate,
+	// and where the passes over those stand
+	struct warm_entry { uint64_t desc; uint32_t len; uint32_t sum; };
+	bool warm_on = false;
+	std::vector<warm_entry> warm_all;             // every block known: the list given at the start, then this run's new ones
+	size_t warm_given = 0;                        // how many of them came with the list
+	std::unordered_set<uint64_t> warm_known;      // their descriptors
+	std::vector<warm_entry> warm_pending;         // from the list, not translated yet
+	size_t warm_pos = 0, warm_kept = 0;
+	int warm_pass = 0;
+	uint64_t warm_next_ms = 0, warm_done = 0;
+	bool warm_inside = false;
+	uint64_t warm_live = 0;                       // blocks translated at their first run
 };
+
+extern "C" void vpmu_trace(const char *fmt, ...);
+#if defined(_M_X64) || defined(__x86_64__)
+#define SPIKE2_JITWARM 1
+#endif
+
+namespace {
+uint32_t warm_sum(const uint8_t *p, size_t n) { uint32_t h = 2166136261u; while (n--) h = (h ^ *p++) * 16777619u; return h; }
+// The list as it is kept between runs: this header, then count entries (jit_holder::warm_entry, 16 bytes each)
+struct warm_header { char magic[8]; uint32_t version; uint32_t count; };
+constexpr char WARM_MAGIC[8] = { 'S', '2', 'B', 'L', 'O', 'C', 'K', 'S' };
+constexpr size_t WARM_MAX = 4000000;      // blocks kept at most (64 MB)
+constexpr uint32_t WARM_MAX_LEN = 4096;   // a block's guest code, in bytes, at most
+constexpr int WARM_PASSES = 40;           // passes over the list before what still matches nothing is left alone
+}
 
 spike2_cpu::spike2_cpu(spike2_memory &mem)
 	: m_mem(mem)
@@ -201,6 +234,114 @@ spike2_cpu::spike2_cpu(spike2_memory &mem)
 	for (unsigned n = 0; n < 15; n++) conf.coprocessors[n] = std::make_shared<cp15>(*this, n);
 	conf.enable_cycle_counting = true;
 	m_jit->jit = std::make_unique<Dynarmic::A32::Jit>(conf);
+#ifdef SPIKE2_JITWARM
+	{
+		// VPMU_JITWARM=0 in the environment turns translating ahead off (nothing is recorded either)
+		const char *off = std::getenv("VPMU_JITWARM");
+		jit_holder &h = *m_jit;
+		h.warm_on = !(off && off[0] == '0');
+		if (h.warm_on) h.jit->SetCompileHook([this](std::uint64_t desc, std::uint32_t pc, std::uint32_t end_pc) {
+			jit_holder &h = *m_jit;
+			if (h.warm_inside) return;
+			h.warm_live++;
+			if (h.warm_all.size() >= WARM_MAX || !h.warm_known.insert(desc).second) return;
+			uint8_t code[WARM_MAX_LEN];
+			const uint32_t len = end_pc - pc;
+			if (!len || len > sizeof(code) || !m_mem.read(pc, code, len)) return;
+			h.warm_all.push_back({ desc, len, warm_sum(code, len) });
+		});
+	}
+#endif
+}
+
+void spike2_cpu::set_blocks(const uint8_t *data, size_t size)
+{
+#ifdef SPIKE2_JITWARM
+	jit_holder &h = *m_jit;
+	warm_header head;
+	if (!h.warm_on || !data || size < sizeof(head)) return;
+	std::memcpy(&head, data, sizeof(head));
+	if (std::memcmp(head.magic, WARM_MAGIC, sizeof(head.magic)) || head.version != 1) return;
+	const size_t count = std::min<size_t>({ head.count, (size - sizeof(head)) / sizeof(jit_holder::warm_entry), WARM_MAX });
+	for (size_t i = 0; i < count; i++) {
+		jit_holder::warm_entry e;
+		std::memcpy(&e, data + sizeof(head) + i * sizeof(e), sizeof(e));
+		if (e.len && e.len <= WARM_MAX_LEN && h.warm_known.insert(e.desc).second) h.warm_all.push_back(e);
+	}
+	h.warm_given = h.warm_all.size();
+	h.warm_pending = h.warm_all;
+	vpmu_trace("JW list %llu", (unsigned long long)h.warm_given);
+	if (m_note) m_note("cpu: " + std::to_string(h.warm_given) + " blocks known from earlier runs will be translated ahead");
+#else
+	(void)data; (void)size;
+#endif
+}
+
+std::vector<uint8_t> spike2_cpu::blocks() const
+{
+	std::vector<uint8_t> out;
+#ifdef SPIKE2_JITWARM
+	const jit_holder &h = *m_jit;
+	// A block of the list that matched no code in three whole passes or more is dropped: the program is not what it was
+	// (another build of the machine, say). One that is only loaded later in a game comes back the next time it runs
+	std::unordered_set<uint64_t> stale;
+	if (h.warm_pass >= 3) for (size_t i = 0; i < h.warm_pending.size(); i++)
+		if (i < h.warm_kept || i >= h.warm_pos) stale.insert(h.warm_pending[i].desc); // between the two: this pass's, already looked at
+	if (h.warm_all.size() == h.warm_given && stale.empty()) return out; // nothing new: the file stays as it is
+	warm_header head;
+	std::memcpy(head.magic, WARM_MAGIC, sizeof(head.magic));
+	head.version = 1;
+	head.count = uint32_t(h.warm_all.size() - stale.size());
+	out.resize(sizeof(head) + size_t(head.count) * sizeof(jit_holder::warm_entry));
+	std::memcpy(out.data(), &head, sizeof(head));
+	size_t at = sizeof(head);
+	for (const auto &e : h.warm_all) {
+		if (stale.count(e.desc)) continue;
+		std::memcpy(out.data() + at, &e, sizeof(e));
+		at += sizeof(e);
+	}
+#endif
+	return out;
+}
+
+int spike2_cpu::warm(int budget_us, uint64_t guest_ms)
+{
+#ifdef SPIKE2_JITWARM
+	jit_holder &h = *m_jit;
+	{
+		// JC <blocks translated at their first run so far> <blocks not in the list>, once a second of machine time
+		static uint64_t last_s = 0;
+		if (h.warm_on && guest_ms / 1000 != last_s) { last_s = guest_ms / 1000; vpmu_trace("JC %llu %llu", (unsigned long long)h.warm_live, (unsigned long long)(h.warm_all.size() - h.warm_given)); }
+	}
+	if (budget_us <= 0 || h.warm_pass >= WARM_PASSES || h.warm_pos >= h.warm_pending.size() || guest_ms < h.warm_next_ms) return 0;
+	const auto start = std::chrono::steady_clock::now();
+	int made = 0;
+	uint8_t code[WARM_MAX_LEN];
+	h.warm_inside = true;
+	for (int n = 0; h.warm_pos < h.warm_pending.size(); n++) {
+		if ((n & 7) == 7 && std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count() >= budget_us) break;
+		const jit_holder::warm_entry e = h.warm_pending[h.warm_pos++];
+		const uint32_t pc = uint32_t(e.desc);
+		// only code that is there now and is what ran last time; the rest waits for a later pass
+		if (!m_mem.read(pc, code, e.len) || warm_sum(code, e.len) != e.sum) { h.warm_pending[h.warm_kept++] = e; continue; }
+		if (h.jit->Precompile(e.desc)) made++;
+	}
+	h.warm_inside = false;
+	h.warm_done += uint64_t(made);
+	if (h.warm_pos >= h.warm_pending.size()) {
+		// end of a pass: what did not match stays for the next one, a few seconds on (a library not loaded yet)
+		h.warm_pending.resize(h.warm_kept);
+		h.warm_pos = h.warm_kept = 0;
+		h.warm_pass++;
+		h.warm_next_ms = guest_ms + 3000;
+		vpmu_trace("JW pass %d done %llu left %llu of %llu", h.warm_pass, (unsigned long long)h.warm_done, (unsigned long long)h.warm_pending.size(), (unsigned long long)h.warm_given);
+		if (h.warm_pass == 1 && m_note) m_note("cpu: " + std::to_string(h.warm_done) + " blocks translated ahead; " + std::to_string(h.warm_pending.size()) + " of the list match no code yet");
+	}
+	return made;
+#else
+	(void)budget_us; (void)guest_ms;
+	return 0;
+#endif
 }
 
 spike2_cpu::~spike2_cpu() = default;
