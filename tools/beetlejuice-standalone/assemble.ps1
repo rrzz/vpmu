@@ -24,6 +24,18 @@ if (Test-Path "$src.directb2s") { Copy-Item "$src.directb2s" (Join-Path $t "$Nam
 "{0:N0} MB in {1}" -f ((Get-ChildItem $Package -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), $Package
 if ($Zip) {
    if (Test-Path $Zip) { Remove-Item $Zip }
-   Compress-Archive -Path $Package -DestinationPath $Zip -CompressionLevel Optimal
+   # each file named with forward slashes: Windows PowerShell's Compress-Archive and its .NET's CreateFromDirectory put
+   # backslashes in the paths, which other unzippers misread
+   Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+   $root = (Resolve-Path $Package).Path.TrimEnd('\')
+   $top = Split-Path -Leaf $root
+   $z = [IO.Compression.ZipFile]::Open($Zip, 'Create')
+   try {
+      foreach ($i in Get-ChildItem $root -Recurse -Force) {
+         $rel = $top + '/' + $i.FullName.Substring($root.Length + 1).Replace('\', '/')
+         if ($i.PSIsContainer) { if (-not (Get-ChildItem $i.FullName -Force)) { [void]$z.CreateEntry($rel + '/') } }
+         else { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $i.FullName, $rel, 'Optimal') }
+      }
+   } finally { $z.Dispose() }
    "{0:N0} MB: {1}" -f ((Get-Item $Zip).Length / 1MB), $Zip
 }
