@@ -2,7 +2,8 @@ Beetlejuice (Spooky Pinball) for Visual Pinball X, standalone
 ==============================================================
 
 This folder holds Visual Pinball X 10.9, VPMU (its emulator plugin, with Spooky Pinball's games) and the table.
-It does not hold the game: you build that from your own Beetlejuice update file.
+It does not hold the game: you build that from your own Beetlejuice update file. It needs Windows 10 or 11 (x64) with
+Microsoft's Visual C++ Redistributable for Visual Studio 2015-2022 (x64), as VPMU does; most computers have it.
 
 1. Build ROM.cmd
    Choose your update file, v2026.11.19.11.beetlejuice. VPMU checks it and makes the set in pinmame\roms\beetlej_261119

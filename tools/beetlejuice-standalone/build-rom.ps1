@@ -18,6 +18,7 @@ $need = 19GB   # the zip and its unpacked folder, for a moment both
 $free = (Get-PSDrive ([IO.Path]::GetPathRoot($top).Substring(0, 1))).Free
 if ($free -lt $need) { "The set takes about 9 GB, and about 19 GB while it is built; this drive has {0:N1} GB free." -f ($free / 1GB); exit 1 }
 $unity = Join-Path $top 'plugins\vpmu\unity'
+New-Item -ItemType Directory -Force (Join-Path $top 'pinmame\roms') | Out-Null
 $bargs = @('--build', $Update, '--out', (Join-Path $top 'pinmame\roms'), '--unity', $unity)
 if (-not (Test-Path (Join-Path $unity '2022.3.36f1\UnityPlayer.dll'))) {
    ''

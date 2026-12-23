@@ -14,8 +14,9 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-Path (Join-Path $Package 'VPinballX_BGFX64.exe'))) { throw "$Package is not the standalone package" }
 $src = [IO.Path]::ChangeExtension($Table, $null).TrimEnd('.')
 $vbs = "$src.vbs"
-if (-not (Test-Path $vbs)) { throw "no $vbs: the table needs its VPMU 1.3 script beside it" }
+if (-not (Test-Path $vbs)) { throw "no ${vbs}: the table needs its VPMU 1.3 script beside it" }
 $t = Join-Path $Package 'Tables'
+New-Item -ItemType Directory -Force $t | Out-Null   # an artifact keeps no empty folder
 Get-ChildItem $t -File -ErrorAction SilentlyContinue | Remove-Item
 Copy-Item $Table (Join-Path $t "$Name.vpx")
 Copy-Item $vbs (Join-Path $t "$Name.vbs")

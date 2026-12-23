@@ -10,6 +10,7 @@ if (-not (Test-Path (Join-Path $pm 'roms\beetlej_261119.zip')) -and -not (Test-P
 $table = Get-ChildItem (Join-Path $top 'Tables') -Filter *.vpx | Select-Object -First 1
 if (-not $table) { 'No table in Tables\.'; exit 1 }
 $ini = Join-Path $top 'profile\player.ini'
+New-Item -ItemType Directory -Force (Join-Path $top 'profile') | Out-Null
 if (-not (Test-Path $ini)) {
    [IO.File]::WriteAllText($ini, (Get-Content -Raw (Join-Path $top 'player.template.ini')).Replace('@PINMAME@', $pm + '\'))   # no byte order mark
 } else {
