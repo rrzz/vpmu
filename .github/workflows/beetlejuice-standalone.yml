@@ -1,0 +1,81 @@
+# Tailored build (branch beetlejuice-standalone of a fork): a standalone Beetlejuice player for Windows x64 - VPX, VPMU's
+# plugin with the Spooky Pinball subsystem, and VPMU's app (its ROM builder) - and no game. The user builds the set from
+# their own update (Build ROM.cmd); the table is added by tools/beetlejuice-standalone/assemble.ps1, outside CI.
+# Built here: vpmu64.dll (Spooky only: no Spike 2, CGC or P-ROC, so no dynarmic), spooky_host.exe and VPMU.exe, as
+# vpmu.yml builds them. Taken as released, each pinned by its SHA-256: VPX 10.9.0 7447 (Legacy BGFX), and VPMU 1.3.0's
+# package for the plugin, its plugin.cfg and ANGLE (the source of the plugin is unchanged).
+name: beetlejuice-standalone
+
+on:
+  push:
+    branches: [beetlejuice-standalone]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VPX_URL: https://github.com/vpinball/vpinball/releases/download/v10.9.0-7447-53174468b/VPinballX-Legacy_BGFX-10.9.0-7447-53174468b-windows-x64-Release.zip
+  VPX_SHA256: aec9dddbf8d39fe8b4001a9c43c021b687bc3cf0b257fe58e10b4ca83dbd1c94
+  VPMU_URL: https://github.com/VPMUnleashed/vpmu/releases/download/v1.3.0/VPMU-v1.3.0-windows-x64.zip
+  VPMU_SHA256: ad67a26f629926e9eac4b0de0ca638332f2dfd2028d392026b270692964d4127
+  NAME: Beetlejuice-VPMU-standalone
+
+jobs:
+  build:
+    name: Windows x64 (standalone Beetlejuice, no game)
+    if: github.repository != 'VPMUnleashed/vpmu'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep files as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v6
+
+      - name: Library and host (Spooky only)
+        run: |
+          [ -f CMakeLists.txt ] || cp cmake/libpinmame/CMakeLists.txt .
+          cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DBUILD_STATIC=OFF -DPINMAME_VPMU=ON \
+                -DPINMAME_SPOOKY=ON -DPINMAME_SPIKE2=OFF -DPINMAME_CGC=OFF -DPINMAME_PROC=OFF
+          cmake --build build --config Release --target vpmu_plugin spooky_host -- -m
+          ls -la build/Release
+
+      - name: App (VPMU.exe, its ROM builder) and the builder's tests
+        run: |
+          cmake -S src/vpmu-app -B build-app -G "Visual Studio 18 2026" -A x64 -DVPMU_ROMBUILD_TESTS=ON
+          cmake --build build-app --config Release -- -m
+          build-app/Release/VPMU.exe --version
+          build-app/Release/vpmu_rombuild_tests.exe
+
+      - name: VPX and VPMU 1.3.0, as released
+        run: |
+          mkdir -p _dl && cd _dl
+          curl -fsSL -o vpx.zip "$VPX_URL"
+          curl -fsSL -o vpmu.zip "$VPMU_URL"
+          printf '%s *vpx.zip\n%s *vpmu.zip\n' "$VPX_SHA256" "$VPMU_SHA256" | sha256sum -c -
+          7z x -y -ovpx vpx.zip > /dev/null
+          7z x -y -ovpmu vpmu.zip > /dev/null
+
+      - name: Package
+        run: |
+          pkg="_pkg/$NAME"
+          pwsh -NoProfile -File tools/beetlejuice-standalone/package.ps1 -Vpx _dl/vpx -Vpmu _dl/vpmu \
+               -Build build/Release -App build-app/Release -Out "$pkg"
+          du -sh "$pkg"
+          (cd _pkg && 7z a -tzip -mx=7 "../$NAME.zip" "$NAME" > /dev/null)
+          ls -la "$NAME.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: _pkg/${{ env.NAME }}
+          if-no-files-found: error
+          retention-days: 7

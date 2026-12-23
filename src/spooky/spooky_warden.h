@@ -75,6 +75,7 @@ public:
 	void led(int index, uint8_t rgb[3], double now_ms) const;  // the colour the LED shows now
 	int led_count() const { return m_chain[0] + m_chain[1]; }
 	uint8_t cabinet_lights() const { return m_cabinet; }
+	int sign() const { return m_sign; }              // the number a number sign shows (Beetlejuice's NOW SERVING), -1 off
 	bool flippers_enabled() const;                   // any flipper rule on (the game puts them on with a ball in play)
 	bool autoactions_on() const;                     // any coil the board fires from a switch by itself (the slingshots')
 	int flipper_rule(int k, int *button, int *high, int *low, int *eos) const;
@@ -137,6 +138,7 @@ private:
 	led_state m_led[2][LEDS];       // the base layer and the overlay the game draws on
 	int m_chain[2];
 	uint8_t m_cabinet = 0;
+	int m_sign = -1;
 	bool m_pwm_enabled = false, m_hv_enabled = false;
 	uint8_t m_flip_high_ms = 100;   // the firmware's own until the game sets it
 	flipper m_flip[FLIPPERS];

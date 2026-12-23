@@ -28,6 +28,7 @@ int payload_length(uint8_t op)
 	switch (op) {
 	case 0x89: case 0x8A: case 0x8B: case 0x8C: // PWM on/off, 48 V on/off
 	case 0x8E: case 0x93:                       // flipper rules off, auto-actions off
+	case 0xC9:                                  // number sign off (Beetlejuice's NOW SERVING)
 	case 0x96: case 0x97:                       // firmware info, hardware info
 	case 0xD3: case 0xD4: case 0xD5: case 0xD6: // stepper: home, status, error, I2C polling
 	case 0xD7: case 0xD8: case 0xD9:            // stepper: stop, disable, enable
@@ -43,6 +44,7 @@ int payload_length(uint8_t op)
 	case 0xBC:                                  // cabinet lights
 	case 0xBE:                                  // flipper high time
 	case 0xCD: case 0xCE: case 0xCF:            // stepper current, decay, step mode
+	case 0xC8:                                  // number sign n (Beetlejuice's NOW SERVING)
 		return 1;
 	case 0x80: case 0xB5:                       // LED which colour
 	case 0x83:                                  // PWM c level
@@ -74,6 +76,7 @@ int payload_length(uint8_t op)
 	case 0xD0: case 0xD1: case 0xD2:            // stepper accel, speed, move to: 32 bits big-endian
 		return 4;
 	case 0x8F:                                  // configure coil c pulse_ms pulse_pwm hold_ms hold_pwm
+	case 0xDA: case 0xDB:                       // blink LED which r g b speed (0xDB the overlay's)
 		return 5;
 	default:
 		return -1;
@@ -108,6 +111,7 @@ void spooky_warden::reset()
 	for (auto &layer : m_led) for (led_state &l : layer) l = led_state();
 	m_chain[0] = m_chain[1] = 0;
 	m_cabinet = 0;
+	m_sign = -1;
 	m_pwm_enabled = m_hv_enabled = false;
 	m_flip_high_ms = 100;
 	for (flipper &f : m_flip) f = flipper();
@@ -344,6 +348,7 @@ void spooky_warden::command(const uint8_t *c, size_t n, double now)
 	case 0xAB: case 0xAD: set_leds(op == 0xAD, p[0], 1, led_state::SOLID, p + 1); break;
 	case 0x9D: case 0xAF: { uint8_t a[3]; unpack(p[1], a); set_leds(op == 0xAF, p[0], 1, led_state::BLINK, a, nullptr, p[2]); break; }
 	case 0xC2: case 0xC3: { uint8_t a[3]; unpack(p[2], a); set_leds(op == 0xC3, p[0], p[1], led_state::BLINK, a, nullptr, p[3]); break; }
+	case 0xDA: case 0xDB: set_leds(op == 0xDB, p[0], 1, led_state::BLINK, p + 1, nullptr, p[4]); break;
 	case 0xA0: case 0xB1: {
 		uint8_t a[3], b[3];
 		palette(p[1] & 15, a);
@@ -375,6 +380,10 @@ void spooky_warden::command(const uint8_t *c, size_t n, double now)
 
 	// --- cabinet lights: bits 0 and 1 clear = the start and launch buttons' lights on (Scooby-Doo: the other way round)
 	case 0xBC: m_cabinet = p[0]; break;
+
+	// --- a number sign (Beetlejuice's NOW SERVING, the turn-o-matic): the number, or off
+	case 0xC8: m_sign = p[0]; break;
+	case 0xC9: m_sign = -1; break;
 
 	// --- the stepper (Evil Dead's hand)
 	case 0xCD: case 0xCE: case 0xCF: break; // current, decay, step mode

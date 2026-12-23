@@ -941,7 +941,7 @@ const char* const software_text =
    "Chicago Gaming's Pulp Fiction, Cactus Canyon and WPC remakes (Medieval Madness, Attack From Mars, Monster Bash): the game's "
    "software, the card image in it, or a dump of the machine's eMMC. "
 #if VPMU_SPOOKY_PROC
-   "Spooky Pinball's Evil Dead and Scooby-Doo: the game's update package (.ed, .scooby). Spooky Pinball's Alice Cooper's Nightmare Castle (ac-gamecode.pkg) "
+   "Spooky Pinball's Evil Dead, Scooby-Doo and Beetlejuice: the game's update package (.ed, .scooby, .beetlejuice). Spooky Pinball's Alice Cooper's Nightmare Castle (ac-gamecode.pkg) "
    "and Rick and Morty (rm-gamecode-20230322.pkg) and American Pinball's Houdini and Hot Wheels (houdini-gamecode_21.10.25.pkg, "
    "hotwheels-gamecode_21.10.24.pkg): the game's update, which is encrypted: VPMU asks for its key, uses it for that build only and "
    "keeps it nowhere. "
@@ -1151,7 +1151,7 @@ void App::build_clicked()
       message("Choose the game's software first: Stern's .iso.zip, .iso, .sdcard.raw.zip, a card dump (.bin, .img, .raw, .7z) or .spk, one of "
               "FunHouse 2.0's or Whirlwind: Total Chaos's files, or a Chicago Gaming game's software or card image"
 #if VPMU_SPOOKY_PROC
-              ", or a Spooky Pinball or American Pinball game's update (.ed, .scooby, .pkg)"
+              ", or a Spooky Pinball or American Pinball game's update (.ed, .scooby, .beetlejuice, .pkg)"
 #endif
               "; or a folder that holds the software.", true);
       return;

@@ -760,9 +760,79 @@ struct TarEntry
    int64_t size, at;
 };
 
+// Where a signed package's gzip starts. Spooky's later updates (Beetlejuice's v2026.11.19.11.beetlejuice) are OpenPGP
+// signed messages, as `gpg --sign` writes them: a one-pass signature, the literal data - the gzipped tar, stored as it
+// is - and the signature after it. The data is read where it lies; the signature is not checked (the cabinet's update
+// program does that). 0 for a file that is a gzip itself
+int64_t openpgp_literal(File& f, const std::string& file)
+{
+   uint8_t h[6];
+   int64_t at = 0;
+   for (int packets = 0; packets < 8; packets++)
+   {
+      f.seek(at);
+      if (f.read(h, 1) != 1 || (h[0] & 0x80) == 0)
+         break;
+      int tag;
+      int64_t length = -1, header = 1;
+      if (h[0] & 0x40)   // the new format
+      {
+         tag = h[0] & 0x3f;
+         if (f.read(h + 1, 1) != 1)
+            break;
+         if (h[1] < 192)
+            length = h[1], header = 2;
+         else if (h[1] < 224)
+         {
+            if (f.read(h + 2, 1) != 1)
+               break;
+            length = ((h[1] - 192) << 8) + h[2] + 192, header = 3;
+         }
+         else if (h[1] == 255)
+         {
+            if (f.read(h + 2, 4) != 4)
+               break;
+            length = int64_t(h[2]) << 24 | h[3] << 16 | h[4] << 8 | h[5], header = 6;
+         }
+         else
+            throw BuildError(file + " is a signed package written in parts (OpenPGP partial lengths), which this builder does not read: "
+               "unpack it with gpg (gpg -d " + file + " > " + file + ".tar.gz) and choose that.");
+      }
+      else   // the old format
+      {
+         tag = (h[0] >> 2) & 15;
+         const int n = (h[0] & 3) == 0 ? 1 : (h[0] & 3) == 1 ? 2 : (h[0] & 3) == 2 ? 4 : 0;
+         if (n == 0 || f.read(h + 1, size_t(n)) != size_t(n))
+            break;
+         length = 0;
+         for (int i = 1; i <= n; i++)
+            length = length << 8 | h[i];
+         header = 1 + n;
+      }
+      if (tag == 11)   // literal data: a format byte, the name's length and the name, a date, then the file
+      {
+         uint8_t name_length = 0;
+         f.seek(at + header + 1);
+         if (f.read(&name_length, 1) != 1)
+            break;
+         return at + header + 2 + name_length + 4;
+      }
+      if (tag == 8)
+         throw BuildError(file + " is a signed package that is compressed again (OpenPGP), which this builder does not read: unpack it with gpg "
+            "(gpg -d " + file + " > " + file + ".tar.gz) and choose that.");
+      if (tag != 2 && tag != 4)   // anything but signatures before it: not a signed package
+         break;
+      at += header + length;
+   }
+   return 0;
+}
+
 std::unique_ptr<ForwardReader> open_gzip(const fs::path& path)
 {
-   return std::make_unique<ForwardReader>(open_inflate(std::make_unique<File>(path), true));
+   auto f = std::make_unique<File>(path);
+   const int64_t at = openpgp_literal(*f, name_of(path));
+   f->seek(at);
+   return std::make_unique<ForwardReader>(open_inflate(std::move(f), true));
 }
 
 std::string tar_text(const uint8_t* d, size_t n)
@@ -1239,7 +1309,7 @@ std::string Builder::build_spooky(const std::vector<fs::path>& inputs, const fs:
             "installer if you have it.");
    }
    if (package.empty())
-      throw BuildError("Choose the game's package too (Spooky's update for the game, such as 2026.10.30.ed or v2026.09.30.14.scooby): the set is made of it.");
+      throw BuildError("Choose the game's package too (Spooky's update for the game, such as 2026.10.30.ed, v2026.09.30.14.scooby or v2026.11.19.11.beetlejuice): the set is made of it.");
    std::error_code ec;
    if (!fs::exists(package, ec))
       throw BuildError(u8(package) + " is not there.");

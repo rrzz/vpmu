@@ -88,7 +88,7 @@ spooky_unpack::set_unpack g_unpack;
 
 // what start() was given, kept for a start after the unpack
 struct start_copy {
-	std::string set, zip, state, player, folders, unity_args, unity, shell, second, second_line, loaded;
+	std::string set, zip, state, player, folders, unity_args, unity, shell, second, second_line, loaded, seed;
 	bool one_file = false;   // Windows: the game runs from the zip as it is (spooky_unpack::one_file)
 	int width = 0, height = 0, fullscreen = 0, second_width = 0, second_height = 0;
 	bool wanted = false;
@@ -747,6 +747,18 @@ bool process_start(const start_copy &info, std::string &error)
 		if (end > at) make_dirs(root + L"\\" + widen(info.folders.substr(at, end - at)));
 		at = end + 1;
 	}
+	// the file it leaves the factory with, when the game has none yet
+	if (!info.seed.empty() && info.seed.find('=') != std::string::npos) {
+		std::wstring file = root + L"\\" + widen(info.seed.substr(0, info.seed.find('=')));
+		for (wchar_t &c : file) if (c == L'/') c = L'\\';
+		if (!is_file(file) && make_dirs(file.substr(0, file.find_last_of(L'\\')))) {
+			if (FILE *f = _wfopen(file.c_str(), L"wb")) {
+				fputs(info.seed.c_str() + info.seed.find('=') + 1, f);
+				fclose(f);
+				logf("the game's factory file made: %s", narrow(file).c_str());
+			}
+		}
+	}
 
 	g_proc.job = CreateJobObjectW(nullptr, nullptr);
 	if (g_proc.job) {
@@ -984,6 +996,17 @@ bool process_start(const start_copy &info, std::string &error)
 		if (end > at) make_dirs(root + "/" + info.folders.substr(at, end - at));
 		at = end + 1;
 	}
+	// the file it leaves the factory with, when the game has none yet
+	if (!info.seed.empty() && info.seed.find('=') != std::string::npos) {
+		const std::string file = root + "/" + info.seed.substr(0, info.seed.find('='));
+		if (!is_file(file) && make_dirs(file.substr(0, file.find_last_of('/')))) {
+			if (FILE *f = fopen(file.c_str(), "wb")) {
+				fputs(info.seed.c_str() + info.seed.find('=') + 1, f);
+				fclose(f);
+				logf("the game's factory file made: %s", file.c_str());
+			}
+		}
+	}
 
 	// the lifeline: the game holds the read end; when ours closes, the host ends the game's process group
 	int life[2];
@@ -1127,6 +1150,7 @@ int spooky_pinmame_start(const spooky_start_info *info, char *error, int error_s
 	g_start.second = info->second ? info->second : "";
 	g_start.second_line = info->second_line ? info->second_line : "";
 	g_start.loaded = info->loaded ? info->loaded : "";
+	g_start.seed = info->seed ? info->seed : "";
 	g_start.second_width = info->second_width;
 	g_start.second_height = info->second_height;
 	g_start.unity_args = info->unity_args ? info->unity_args : "";
@@ -1273,6 +1297,7 @@ int spooky_pinmame_stepper_mm(void) { return int(g_board.stepper_mm() + 0.5); }
 int spooky_pinmame_led_count(void) { return g_board.led_count(); }
 void spooky_pinmame_led(int index, unsigned char rgb[3], double now_ms) { g_board.led(index, rgb, now_ms); }
 int spooky_pinmame_cabinet_lights(void) { return g_board.cabinet_lights(); }
+int spooky_pinmame_sign(void) { return g_board.sign(); }
 int spooky_pinmame_flippers_enabled(void) { return g_board.flippers_enabled() ? 1 : 0; }
 int spooky_pinmame_autocoils_on(void) { return g_board.autoactions_on() ? 1 : 0; }
 int spooky_pinmame_flipper_rule(int k, int *button, int *high, int *low, int *eos) { return g_board.flipper_rule(k, button, high, low, eos); }

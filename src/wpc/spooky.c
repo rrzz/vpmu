@@ -1,7 +1,7 @@
 // license:BSD-3-Clause
 
 /************************************************************************************************
-  Spooky Pinball - the PC games on the Warden board (2023 on: Scooby-Doo, Evil Dead, ...)
+  Spooky Pinball - the PC games on the Warden board (2023 on: Scooby-Doo, Evil Dead, Beetlejuice, ...)
 
   The game is a Unity program for Linux on a PC in the cabinet; it drives the playfield through one
   serial board, the Warden, and draws its own screen and plays its own sound. src/spooky runs it as
@@ -39,6 +39,7 @@
                       29): the angle the game set (0-180), for a continuous servo its value (a 0xBF
                       command); -1 before the game set one
     mech 16           the stepper's position, mm from home
+    mech 17           a number sign's number (Beetlejuice's NOW SERVING), -1 while it is off
   Coils, flashers and LEDs are levels: modulated outputs hold them as 0-1, the solenoid and lamp
   bits say whether they are on at all.
 ************************************************************************************************/
@@ -66,7 +67,8 @@
 #define SPOOKY_SERVOS     16
 #define SPOOKY_STEPPERMECH 16
 #define SPOOKY_COILSHOW_MS 40.0 /* the least time a pulse shows to a table (spooky_sync_coils) */
-#define SPOOKY_MECHS      17
+#define SPOOKY_SIGNMECH   17
+#define SPOOKY_MECHS      18
 #define SPOOKY_WIDTH      1280   /* PinMAME's screen: the game's LCD (spooky_video), scaled to this size */
 #define SPOOKY_HEIGHT     720
 #define SPOOKY_WIDTH2     540    /* a second screen, upright (Scooby-Doo's topper), below the first */
@@ -94,6 +96,7 @@ typedef struct {
   const char *secondLine; /* and the serial line between the two, "the game's device=the program's" */
   const char *loaded;    /* a text of the line the game logs once it has loaded, for a game that loads a file a frame:
                             until then its frames run faster than the rate it asks for (NULL: its own rate throughout) */
+  const char *seed;      /* a file the cabinet leaves the factory with: "path below /game=its text" (NULL: none) */
 } spooky_tGameData;
 
 static const spooky_tGameData *spooky_game(void) { return (const spooky_tGameData *)core_gameData; }
@@ -360,6 +363,7 @@ static INTERRUPT_GEN(spooky_vblank)
       locals.mech[i] = v >= 0 ? v : spooky_pinmame_servo(out);
     }
     locals.mech[SPOOKY_STEPPERMECH] = spooky_pinmame_stepper_mm();
+    locals.mech[SPOOKY_SIGNMECH] = spooky_pinmame_sign();
     /* the log: how the first minute goes, then once a minute */
     locals.frames++;
     if (locals.frames == 60 || locals.frames == 300 || locals.frames == 900 || locals.frames == 1800 || locals.frames % 3600 == 0) {
@@ -517,6 +521,7 @@ static MACHINE_INIT(spooky)
   info.second = spooky_game()->second;
   info.second_line = spooky_game()->secondLine;
   info.loaded = spooky_game()->loaded;
+  info.seed = spooky_game()->seed;
   info.second_width = SPOOKY_HEIGHT2;   /* its window lies on its side */
   info.second_height = SPOOKY_WIDTH2;
   info.width = spooky_game()->width;
@@ -578,8 +583,10 @@ MACHINE_DRIVER_END
   { GEN_SPOOKY, lcd, \
     { FLIP_SW(FLIP_L | FLIP_UL | FLIP_UR) | FLIP_SOL(FLIP_L), 0, SPOOKY_LAMPCOLS(leds), SPOOKY_NCUSTSOLS, 0, 0, 0, 0, spooky_getSol, NULL, spooky_getMech } }
 #define SPOOKY_INIT(name, lcd, player, second, line, unity, folders, shell, loaded, leds, servo, start, width, height, ...) \
+  SPOOKY_INIT_SEED(name, lcd, player, second, line, unity, folders, shell, loaded, NULL, leds, servo, start, width, height, __VA_ARGS__)
+#define SPOOKY_INIT_SEED(name, lcd, player, second, line, unity, folders, shell, loaded, seed, leds, servo, start, width, height, ...) \
   SPOOKY_INPUT_PORTS(name) \
-  static spooky_tGameData name##GameData = { SPOOKY_CORE(leds, lcd), player, unity, folders, __VA_ARGS__, leds, width, height, servo, start, shell, second, line, loaded }; \
+  static spooky_tGameData name##GameData = { SPOOKY_CORE(leds, lcd), player, unity, folders, __VA_ARGS__, leds, width, height, servo, start, shell, second, line, loaded, seed }; \
   static void init_##name(void) { core_gameData = &name##GameData.core; }
 
 /*-------------------------------------------------------------------
@@ -639,5 +646,33 @@ ROM_START(scooby_260930)
     ROM_LOAD("game/code/uptest/main_Data/Managed/Assembly-CSharp.dll", 0x00006000, 0x000faa00, CRC(53cbee95) SHA1(f0dc2c024ac6cc3c2588760ec48d94034550e28c))
 ROM_END
 CORE_GAMEDEF(scooby, 260930, "Scooby-Doo, Where Are You! (2026.09.30)", 2023, "Spooky Pinball", spooky2, 0)
+
+/*-------------------------------------------------------------------
+/ Beetlejuice (Spooky Pinball, 2025)
+/ 118 RGB LEDs on two chains (21 + 97). Coils (the game's numbers, solenoid = coil + 1 up to 31, coil + 3 from 48):
+/ 0 and 50 the left and right slingshots, 1 + 2 the left flipper (high, low), 55 + 53 the right one's, 63 + 61 the
+/ upper flipper's, 51 the trough's eject, 54 the auto launcher, 48 and 49 the drop bank (knock down, reset), 52, 58
+/ and 59 the Mystery, Juno and Lost Souls scoops, 56, 57 and 60 the bottom, top and middle pops, 62 the up post, 3 the
+/ magna save, 4 the Beetlejuice kicker, 27 the Beetlejuice magnet, 5 the knocker, 7 the shaker; 24-26 and 28-31 the
+/ flashers (levels: marquee, drop target, coffin, camera, Juno, Lost Souls and Mystery scoops). Servos on 32-38
+/ (mechs 0-6): the ramp, Beetlejuice, the bridge, the standup bank, the sandworm (up and down, left and right), the
+/ couch. The NOW SERVING sign is mech 17 (the board's turn-o-matic number, 0xC8 / 0xC9).
+/ Flipper buttons: left 86 (EOS 21), right 80 (EOS 13); the upper flipper on the right upper button 82 (EOS 35).
+/ At rest the trough's six balls are on 7, 6, 5, 4, 3 and 1 (2 is its jam, 0 its exit), the shooter lane is 8, and
+/ the right drop target (10) is down. Start 87, launch 85, action 81, coin 90.
+/ The set: Spooky's 2026.11.19.11 update as game/code/uptest; Unity 2022.3.36f1, as Scooby-Doo's. The game writes its
+/ settings, audits and high scores to /game/code/config, logs, media and tmp. Without its factory defaults file it
+/ stops at a notice at the start: the set's state folder gets an empty one
+/-------------------------------------------------------------------*/
+SPOOKY_INIT_SEED(beetlej, spooky_lcd, "code/uptest", NULL, NULL, "2022.3.36f1", "code/config logs media tmp", NULL, "Done Loading!",
+  "code/config/beetlejuice_factory_defaults.json={}", 118, 32, 0, 1280, 720,
+  { { 86, 80, 21, 13, -1, 82, -1, 35 }, 90, 87, 85, 81, 84, { 94, 93, 92, 91 } })
+ROM_START(beetlej_261119)
+  ROM_REGION(0x00210000, REGION_USER1, 0)
+    ROM_LOAD("game/code/uptest/version.txt", 0x00000000, 0x0000000f, CRC(18990862) SHA1(2fd35d6c7ec8842881ac4bf3b4aa38e063adb800))
+    ROM_LOAD("game/code/uptest/main.x86_64", 0x00002000, 0x00003980, CRC(8d09adb1) SHA1(fdeeef7bc74cd222d16ee616a0dab2936a3dbbf0))
+    ROM_LOAD("game/code/uptest/main_Data/Managed/Assembly-CSharp.dll", 0x00006000, 0x00209600, CRC(b609ec0d) SHA1(701ee41eba70b3e5878018ce267c85bfd776ac93))
+ROM_END
+CORE_GAMEDEF(beetlej, 261119, "Beetlejuice (2026.11.19.11)", 2025, "Spooky Pinball", spooky, 0)
 
 #endif /* HAS_SPOOKY */

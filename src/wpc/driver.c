@@ -3725,6 +3725,7 @@ DRIVER(totanr,0992)     //CGC:      2026    Tales of the Arabian Nights (Pedrett
 #if HAS_SPOOKY
 DRIVER(evildead,261030) //Spooky:   2025    Evil Dead (2026.10.30)
 DRIVER(scooby,260930)   //Spooky:   2023    Scooby-Doo, Where Are You! (2026.09.30)
+DRIVER(beetlej,261119)  //Spooky:   2025    Beetlejuice (2026.11.19.11)
 #endif
 
 #if HAS_PROC

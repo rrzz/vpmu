@@ -2414,6 +2414,55 @@ const Repl kPinvokeZip[] = {
 // With the set as one file, a file call looked up by name is ours, as the imports are. The C library inside Unity's
 // and Mono's DLLs looks some of its own up so, in kernelbase (Unity 2019's Mono: GetFileInformationByHandleEx, for the
 // size of mscorlib.dll). Null: not one of them
+// ------------------------------------------------------------------------------ libc, for a game that asks Linux's
+// A game that believes it runs on Linux may P/Invoke libc itself (Beetlejuice's settings: written to a .tmp, fsync,
+// rename over the file, fsync of the folder). Windows has no libc: Mono's load of it is answered with the host's own
+// module, and these four from it. rename moves through the host's own path mapping (the /game paths, the zip's tree);
+// fsync flushes the handle the game passes (its FileStream's); open (only of a folder, to sync it) says no, which the
+// game passes over.
+bool is_libc(LPCWSTR n) {
+    if (!n) return false;
+    const std::wstring b = basename_lower(n);
+    return b == L"libc" || b == L"libc.dll" || b == L"libc.so" || b == L"libc.so.6";
+}
+
+std::wstring utf8_w(const char* s) {
+    if (!s) return std::wstring();
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    std::wstring w(n > 0 ? size_t(n) : 0, L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s, -1, &w[0], n);
+    if (!w.empty()) w.pop_back();
+    return w;
+}
+
+BOOL WINAPI h_MoveFileExW(LPCWSTR a, LPCWSTR b, DWORD f);
+
+int libc_rename(const char* from, const char* to) {
+    const std::wstring a = utf8_w(from), b = utf8_w(to);
+    if (h_MoveFileExW(a.c_str(), b.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
+        SetLastError(0);
+        return 0;
+    }
+    const DWORD e = GetLastError();
+    logf("[libc] rename %s -> %s: error %lu", from ? from : "", to ? to : "", e);
+    SetLastError(e);
+    return -1;
+}
+int libc_fsync(int fd) {
+    FlushFileBuffers(reinterpret_cast<HANDLE>(static_cast<intptr_t>(fd)));
+    SetLastError(0);
+    return 0;
+}
+int libc_open(const char*, int) { SetLastError(ERROR_ACCESS_DENIED); return -1; }
+int libc_close(int) { SetLastError(0); return 0; }
+
+const Repl kLibc[] = {
+    {"rename", reinterpret_cast<void*>(&libc_rename)},
+    {"fsync", reinterpret_cast<void*>(&libc_fsync)},
+    {"open", reinterpret_cast<void*>(&libc_open)},
+    {"close", reinterpret_cast<void*>(&libc_close)},
+};
+
 void* zip_proc(HMODULE m, FARPROC f, LPCSTR name) {
     static const HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
     if (!g_zip_on || !f || !m || !HIWORD(reinterpret_cast<uintptr_t>(name)) || (m != g_kernel32 && m != kernelbase)) return nullptr;
@@ -2426,6 +2475,13 @@ void* zip_proc(HMODULE m, FARPROC f, LPCSTR name) {
 
 // Mono resolves P/Invoke targets by name: for kernel32's comm set, hand out the port-aware versions.
 FARPROC WINAPI mono_GetProcAddress(HMODULE m, LPCSTR name) {
+    if (m && m == GetModuleHandleW(nullptr) && HIWORD(reinterpret_cast<uintptr_t>(name))) {
+        for (auto& r : kLibc)
+            if (strcmp(name, r.name) == 0) {
+                logf("[libc] %s: the host's", name);
+                return reinterpret_cast<FARPROC>(r.fn);
+            }
+    }
     FARPROC f = GetProcAddress(m, name);
     if (!f || !HIWORD(reinterpret_cast<uintptr_t>(name))) return f;
     if (g_trace && m != g_mono) {
@@ -2620,6 +2676,10 @@ LPCWSTR zip_loadable(LPCWSTR p, std::wstring& keep) {
 }
 
 HMODULE WINAPI unity_LoadLibraryW(LPCWSTR n) {
+    if (is_libc(n)) {
+        logf("[libc] %s: answered by the host", u8(n).c_str());
+        return GetModuleHandleW(nullptr);
+    }
     std::wstring k, z;
     HMODULE m = real_LoadLibraryW(zip_loadable(mapped("LoadLibraryW", n, k), z));
     DWORD e = GetLastError();
@@ -2629,6 +2689,10 @@ HMODULE WINAPI unity_LoadLibraryW(LPCWSTR n) {
 }
 
 HMODULE WINAPI unity_LoadLibraryExW(LPCWSTR n, HANDLE f, DWORD fl) {
+    if (is_libc(n)) {
+        logf("[libc] %s: answered by the host", u8(n).c_str());
+        return GetModuleHandleW(nullptr);
+    }
     std::wstring k, z;
     HMODULE m = real_LoadLibraryExW(zip_loadable(mapped("LoadLibraryExW", n, k), z), f, fl);
     DWORD e = GetLastError();

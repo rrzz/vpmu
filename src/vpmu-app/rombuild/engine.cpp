@@ -1093,20 +1093,31 @@ static void put16(uint8_t* b, int v) { b[0] = static_cast<uint8_t>(v); b[1] = st
 static void put32(uint8_t* b, uint32_t v) { b[0] = static_cast<uint8_t>(v); b[1] = static_cast<uint8_t>(v >> 8); b[2] = static_cast<uint8_t>(v >> 16); b[3] = static_cast<uint8_t>(v >> 24); }
 static void put64(uint8_t* b, int64_t v) { put32(b, static_cast<uint32_t>(v)); put32(b + 4, static_cast<uint32_t>(static_cast<uint64_t>(v) >> 32)); }
 
+// A file of 4 GB or more (Beetlejuice's resources.assets.resS): its sizes in a ZIP64 extra field, in the local header
+// and in the directory
+static bool big_file(const FoundFile& f) { return f.size >= 0xFFFFFFFFLL; }
+
 static Bytes local_header(const FoundFile& f)
 {
-   Bytes h(30 + f.name.size());
-   put32(&h[0], 0x04034b50); put16(&h[4], 10); put16(&h[6], 0); put16(&h[8], 0);
+   const bool big = big_file(f);
+   Bytes h(30 + f.name.size() + (big ? 20 : 0));
+   put32(&h[0], 0x04034b50); put16(&h[4], big ? 45 : 10); put16(&h[6], 0); put16(&h[8], 0);
    put16(&h[10], 0); put16(&h[12], 0x21);   // 1980-01-01 00:00
-   put32(&h[14], f.crc); put32(&h[18], static_cast<uint32_t>(f.size)); put32(&h[22], static_cast<uint32_t>(f.size));
-   put16(&h[26], static_cast<int>(f.name.size())); put16(&h[28], 0);
+   put32(&h[14], f.crc); put32(&h[18], big ? 0xFFFFFFFFu : static_cast<uint32_t>(f.size)); put32(&h[22], big ? 0xFFFFFFFFu : static_cast<uint32_t>(f.size));
+   put16(&h[26], static_cast<int>(f.name.size())); put16(&h[28], big ? 20 : 0);
    std::memcpy(&h[30], f.name.data(), f.name.size());
+   if (big)
+   {
+      const size_t x = 30 + f.name.size();
+      put16(&h[x], 1); put16(&h[x + 2], 16); put64(&h[x + 4], f.size); put64(&h[x + 12], f.size);
+   }
    return h;
 }
 
 // Lays the zip out, copies every file to its place in one forward pass over each input, and takes the CRCs of what
 // landed. verify then says what is wrong with them, if anything: the zip is finished either way, and stays a .partial
-// when it is refused. A set that needs it - over 4 GB, or of 65535 files and more (a Spike 2 set) - is a ZIP64 zip:
+// when it is refused. A set that needs it - over 4 GB, of 65535 files and more (a Spike 2 set), or with a file of 4 GB or more
+// (Beetlejuice's) - is a ZIP64 zip: such a file has its sizes in a ZIP64 field of its local header and of the directory;
 // the entries past 4 GB carry their place in a ZIP64 field of the directory, and the directory's own place and count
 // are in a ZIP64 end record. A smaller set's zip has none of it
 // The set's own folder, when the caller places each set (a table's roms folder); else the output folder
@@ -1136,14 +1147,13 @@ std::string Builder::write_zip(const fs::path& out_dir, const std::string& set_n
    int64_t pos = 0, sizes = 0;
    for (auto& f : files)
    {
-      if (f->size >= 0xFFFFFFFFLL)
-         throw BuildError(f->name + " is over 4 GB, more than a file of a set may be");
-      f->data_offset = pos + 30 + static_cast<int64_t>(f->name.size());
+      f->data_offset = pos + 30 + static_cast<int64_t>(f->name.size()) + (big_file(*f) ? 20 : 0);
       pos = f->data_offset + f->size;
       sizes += f->size;
    }
    const int64_t directory_at = pos;
-   const bool zip64 = directory_at >= 0xFFFFFFFFLL || files.size() >= 0xFFFF;
+   const bool zip64 = directory_at >= 0xFFFFFFFFLL || files.size() >= 0xFFFF
+      || std::any_of(files.begin(), files.end(), [](const std::shared_ptr<FoundFile>& f) { return big_file(*f); });
    {
       const fs::space_info space = fs::space(dir, ec);
       if (!ec && space.available != static_cast<std::uintmax_t>(-1) && static_cast<int64_t>(space.available) < directory_at + (1 << 20))
@@ -1259,18 +1269,29 @@ std::string Builder::write_zip(const fs::path& out_dir, const std::string& set_n
          const Bytes lh = local_header(*f);
          const int64_t header_at = f->data_offset - static_cast<int64_t>(lh.size());
          output.write_at(header_at, lh.data(), lh.size());
-         const bool beyond = header_at >= 0xFFFFFFFFLL;
-         Bytes ch(46 + f->name.size() + (beyond ? 12 : 0));
-         put32(&ch[0], 0x02014b50); put16(&ch[4], beyond ? 45 : 20); put16(&ch[6], beyond ? 45 : 10);
+         const bool beyond = header_at >= 0xFFFFFFFFLL, big = big_file(*f);
+         // the ZIP64 field: the sizes (a big file's), then the place (past 4 GB), in that order
+         const int extra = (big || beyond) ? 4 + (big ? 16 : 0) + (beyond ? 8 : 0) : 0;
+         Bytes ch(46 + f->name.size() + static_cast<size_t>(extra));
+         put32(&ch[0], 0x02014b50); put16(&ch[4], big || beyond ? 45 : 20); put16(&ch[6], big || beyond ? 45 : 10);
          std::memcpy(&ch[8], &lh[6], 26 - 6 + 2);   // flags .. name length: same fields as the local header
-         put16(&ch[30], beyond ? 12 : 0); put16(&ch[32], 0); put16(&ch[34], 0); put16(&ch[36], 0); put32(&ch[38], 0);
+         put16(&ch[30], extra); put16(&ch[32], 0); put16(&ch[34], 0); put16(&ch[36], 0); put32(&ch[38], 0);
          put32(&ch[42], beyond ? 0xFFFFFFFFu : static_cast<uint32_t>(header_at));
          std::memcpy(&ch[46], f->name.data(), f->name.size());
-         if (beyond)
+         if (extra)
          {
-            put16(&ch[46 + f->name.size()], 1);
-            put16(&ch[48 + f->name.size()], 8);
-            put64(&ch[50 + f->name.size()], header_at);
+            size_t x = 46 + f->name.size();
+            put16(&ch[x], 1);
+            put16(&ch[x + 2], extra - 4);
+            x += 4;
+            if (big)
+            {
+               put64(&ch[x], f->size);
+               put64(&ch[x + 8], f->size);
+               x += 16;
+            }
+            if (beyond)
+               put64(&ch[x], header_at);
          }
          central.insert(central.end(), ch.begin(), ch.end());
       }

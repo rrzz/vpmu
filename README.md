@@ -175,13 +175,14 @@ around it emulated. How it works: [src/cgc/README.md](src/cgc/README.md).
 ### Spooky Pinball
 
 Spooky Pinball's games run on a PC in the cabinet, their screen a Unity program (Rick and Morty's a Python one). VPMU starts the game as Spooky ships it,
-in the background, under a small host program of its own, and emulates the board behind it: the Warden (Evil Dead, Scooby-Doo) or
+in the background, under a small host program of its own, and emulates the board behind it: the Warden (Evil Dead, Scooby-Doo, Beetlejuice) or
 Multimorphic's P3-ROC (Alice Cooper's Nightmare Castle, Rick and Morty). Windows only for now. Each game's switches, coils, servos
 and lamps: the notes at the top of [src/wpc/spooky.c](src/wpc/spooky.c) and [src/wpc/proc.c](src/wpc/proc.c).
 
 | Machine | Set |
 |---|---|
 | Alice Cooper's Nightmare Castle (1.1.0.5) | `acnc_1105` |
+| Beetlejuice (2026.11.19.11) | `beetlej_261119` |
 | Evil Dead (2026.10.30) | `evildead_261030` |
 | Rick and Morty (2023.03.22) | `rickmorty_230322` |
 | Scooby-Doo, Where Are You! (2026.09.30) | `scooby_260930` |
@@ -218,6 +219,7 @@ VPMU has none, uses the one you type for that build only and keeps it nowhere.
 |---|---|---|---|
 | Evil Dead | `2026.10.30.ed` | no | Unity 2022.3.6f1's player (18 MB, from Unity) |
 | Scooby-Doo | `v2026.09.30.14.scooby` | no | Unity 2022.3.36f1's player (about 18 MB, from Unity) |
+| Beetlejuice | `v2026.11.19.11.beetlejuice` (signed; read as it is) | no | Unity 2022.3.36f1's player (the same as Scooby-Doo's: nothing if that set is made already) |
 | Alice Cooper's Nightmare Castle | `ac-gamecode.pkg` | yes | Unity 2019.3.0b10's player (11 MB), Python 2.7 and its packages (31 MB, from python.org, PyPI and libsdl-org) |
 | Rick and Morty | `rm-gamecode-20230322.pkg` | yes | Python 2.7 and its packages (31 MB, the same as Alice Cooper's: nothing if that set is made already) |
 | Houdini | `houdini-gamecode_21.10.25.pkg` | yes | Python 2.7 and its packages (32 MB) |
@@ -391,7 +393,7 @@ coils, lamps and mechs, and
 - These tables load no system script of VPMU's, and neither `LoadVPM` nor `LoadVPMALT`: they make the controller
   themselves (below) and read `ChangedLamps`, `ChangedSolenoids` and `GetMech` from a timer. A table that also loads
   `core.vbs` for its other parts sets `UseSolenoids = 0` and `UseLamps = 0`.
-- Numbers are the game's own: the notes at the top of [src/wpc/spooky.c](src/wpc/spooky.c) (Evil Dead, Scooby-Doo) and
+- Numbers are the game's own: the notes at the top of [src/wpc/spooky.c](src/wpc/spooky.c) (Evil Dead, Scooby-Doo, Beetlejuice) and
   [src/wpc/proc.c](src/wpc/proc.c) (the others) list switches, coils, lamps and servos, game by game. An RGB LED is
   three lamps. GAME ON is solenoid 33. The servos are mechs.
 - Switches are logical: True is a ball there or a button pressed, optos too. After `Run`, set each trough switch a

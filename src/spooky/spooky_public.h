@@ -49,6 +49,9 @@ typedef struct {
 	const char *loaded;     /* a text of the line the game logs once it has loaded (Evil Dead's "Load complete"): while it
 	                           loads, its frames run at the host's loading rate (240 a second), not the slower one it asks
 	                           for, as a game that loads a file a frame loads that much faster. NULL: its own rate */
+	const char *seed;       /* a file the cabinet leaves the factory with, below /game, and its text: "path=text" (Beetlejuice's
+	                           code/config/beetlejuice_factory_defaults.json={}: without it the game stops at a notice). Made in
+	                           the state folder when it is not there; NULL: none */
 } spooky_start_info;
 
 void spooky_pinmame_set_log(spooky_log_fn log);
@@ -72,6 +75,7 @@ int spooky_pinmame_stepper_mm(void);
 int spooky_pinmame_led_count(void);
 void spooky_pinmame_led(int index, unsigned char rgb[3], double now_ms);
 int spooky_pinmame_cabinet_lights(void);
+int spooky_pinmame_sign(void);                  /* a number sign's number (Beetlejuice's NOW SERVING), -1 while it is off */
 int spooky_pinmame_flippers_enabled(void);
 int spooky_pinmame_autocoils_on(void);          /* 1 while the board has a coil to fire from a switch by itself (slingshots) */
 /* the k-th flipper rule the game put on the board (0-7): 1 and its switches and coils, 0 for none */

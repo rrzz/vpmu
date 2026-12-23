@@ -2970,10 +2970,17 @@ static const KnownFile scooby_260930_roms[] = {
    { "game/code/uptest/main.x86_64", 0x00003980, 0x8d09adb1 },
    { "game/code/uptest/main_Data/Managed/Assembly-CSharp.dll", 0x000faa00, 0x53cbee95 },
 };
+static const KnownFile beetlej_261119_roms[] = {
+   { "game/code/uptest/version.txt", 0x0000000f, 0x18990862 },
+   { "game/code/uptest/main.x86_64", 0x00003980, 0x8d09adb1 },
+   { "game/code/uptest/main_Data/Managed/Assembly-CSharp.dll", 0x00209600, 0xb609ec0d },
+};
 const SpookyGame spooky_games[] = {
    { "Evil Dead", "evildead_261030", "Evil Dead (2026.10.30)", "2026.10.30", ".ed", "uptest", "2022.3.6f1", "b9e6e7e9fa2d", ed_261030_roms },
    { "Scooby-Doo", "scooby_260930", "Scooby-Doo, Where Are You! (2026.09.30)", "v2026.09.30.14", ".scooby", "uptest", "2022.3.36f1", "95a4219250e5",
      scooby_260930_roms, "uptest/" },
+   { "Beetlejuice", "beetlej_261119", "Beetlejuice (2026.11.19.11)", "v2026.11.19.11", ".beetlejuice", "uptest", "2022.3.36f1", "95a4219250e5",
+     beetlej_261119_roms, "uptest/" },
 };
 const size_t spooky_game_count = sizeof(spooky_games) / sizeof(spooky_games[0]);
 

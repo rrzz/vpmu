@@ -1,0 +1,21 @@
+Beetlejuice (Spooky Pinball) for Visual Pinball X, standalone
+==============================================================
+
+This folder holds Visual Pinball X 10.9, VPMU (its emulator plugin, with Spooky Pinball's games) and the table.
+It does not hold the game: you build that from your own Beetlejuice update file.
+
+1. Build ROM.cmd
+   Choose your update file, v2026.11.19.11.beetlejuice. VPMU checks it and makes the set in pinmame\roms
+   (about 9 GB; the drive needs about 10 GB free). The first time, it asks to fetch Unity's player for Windows from
+   Unity's server (about 20 MB), which the game runs on. After it is done, the update file is no longer needed.
+
+2. Play Beetlejuice.cmd
+   Starts the table. Your settings are in profile\player.ini (made on the first start); F12 in the game opens VPX's
+   settings. The game's screen opens in its own window; set [Backglass] BackglassOutput = 1 for the backglass.
+
+The first start of the game takes about half a minute while it loads.
+
+Keys (VPX's own, F12 changes them): Left/Right Shift the flippers (the right one works the upper flipper too), Right
+Ctrl the action button, Enter launch, 1 start, 5 coin; 7 back, 8 and 9 volume down and up, 0 the menu.
+
+VPMU's licence and notices: VPMU-LICENSE, VPMU-THIRD_PARTY_NOTICES.md. VPX: the files beside VPinballX_BGFX64.exe.
