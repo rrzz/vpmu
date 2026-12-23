@@ -4,8 +4,15 @@ $ErrorActionPreference = 'Stop'
 $top = Split-Path -Parent $MyInvocation.MyCommand.Path
 $pm = Join-Path $top 'pinmame'
 if (-not (Test-Path (Join-Path $pm 'roms\beetlej_261119.zip')) -and -not (Test-Path (Join-Path $pm 'roms\beetlej_261119'))) {
-   "Beetlejuice's set is not built yet: run Build ROM.cmd first (it needs your v2026.11.19.11.beetlejuice update)."
-   exit 1
+   # the set is built first when the update is in this folder
+   if (-not (Get-ChildItem $top -Filter *.beetlejuice -File)) {
+      "Beetlejuice's set is not built yet. Put your update file (v2026.11.19.11.beetlejuice) in this folder,"
+      "$top, and start this again (or run Build ROM.cmd)."
+      exit 1
+   }
+   "Beetlejuice's set is not built yet: building it from the update in this folder first."
+   & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $top 'build-rom.ps1')
+   if ($LASTEXITCODE -ne 0) { exit 1 }
 }
 $table = Get-ChildItem (Join-Path $top 'Tables') -Filter *.vpx | Select-Object -First 1
 if (-not $table) { 'No table in Tables\.'; exit 1 }

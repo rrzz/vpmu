@@ -5,10 +5,11 @@ This folder holds Visual Pinball X 10.9, VPMU (its emulator plugin, with Spooky 
 It does not hold the game: you build that from your own Beetlejuice update file. It needs Windows 10 or 11 (x64) with
 Microsoft's Visual C++ Redistributable for Visual Studio 2015-2022 (x64), as VPMU does; most computers have it.
 
-1. Build ROM.cmd
-   Choose your update file, v2026.11.19.11.beetlejuice. VPMU checks it and makes the set in pinmame\roms\beetlej_261119
-   (about 9 GB; the drive needs about 19 GB free while it is built, a zip first, then unpacked into that folder). The first time, it asks to fetch Unity's player for Windows from
-   Unity's server (about 20 MB), which the game runs on. After it is done, the update file is no longer needed.
+1. Put your update file, v2026.11.19.11.beetlejuice, in this folder (beside this README), then run Build ROM.cmd
+   (or just Play Beetlejuice.cmd: it builds the set first when it is not there). VPMU checks the update and makes the
+   set in pinmame\roms\beetlej_261119 (about 9 GB; the drive needs about 19 GB free while it is built). The first
+   time, it asks to fetch Unity's player for Windows from Unity's server (about 20 MB), which the game runs on.
+   After it is done, the update file can be deleted.
 
 2. Play Beetlejuice.cmd
    Starts the table. Your settings are in profile\player.ini (made on the first start); F12 in the game opens VPX's

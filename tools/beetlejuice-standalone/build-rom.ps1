@@ -3,10 +3,21 @@
 # Unity's own installer on Unity's server once the user agrees. The zip the builder writes is then unpacked into the set's
 # folder (pinmame\roms\beetlej_261119) and deleted: VPMU runs a folder of the user's own as it is, and the game starts
 # about 15 s sooner from a folder than from the zip (its first frame reads the 5 GB resources file).
+# The update is looked for in this folder first (the newest *.beetlejuice), then asked for.
 param([string] $Update)
 $ErrorActionPreference = 'Stop'
 $top = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $Update) {
+   $here = @(Get-ChildItem $top -Filter *.beetlejuice -File | Sort-Object LastWriteTime -Descending)
+   if ($here.Count) {
+      $Update = $here[0].FullName
+      "The update in this folder: $($here[0].Name) ({0:N0} MB)" -f ($here[0].Length / 1MB)
+      if ($here.Count -gt 1) { "  (the newest of $($here.Count) here)" }
+   }
+}
+if (-not $Update) {
+   "No update file in this folder ($top)."
+   'Put v2026.11.19.11.beetlejuice here and run Build ROM.cmd again, or choose it now.'
    Add-Type -AssemblyName System.Windows.Forms
    $d = New-Object System.Windows.Forms.OpenFileDialog
    $d.Title = "Choose Beetlejuice's update file (v2026.11.19.11.beetlejuice)"
@@ -25,7 +36,7 @@ if (-not (Test-Path (Join-Path $unity '2022.3.36f1\UnityPlayer.dll'))) {
    "Beetlejuice runs on Unity 2022.3.36f1's player for Windows, which is not included. VPMU reads it out of Unity's own"
    "installer on Unity's server (download.unity3d.com): about 20 MB of it, kept in plugins\vpmu\unity."
    $a = Read-Host 'Fetch it from Unity now? (y/n)'
-   if ($a -notmatch '^[yY]') { 'Not fetched: the set is not built.'; exit 1 }
+   if ("$a" -notmatch '^[yY]') { 'Not fetched: the set is not built.'; exit 1 }   # no answer ($null) is a no
    $bargs += '--download'
 }
 # VPMU.exe is a windowed program: waited for (& would not), its log in this window
@@ -41,5 +52,5 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir)
 if (-not (Test-Path (Join-Path $dir 'game\code\uptest\version.txt'))) { "The set's folder is not complete: the zip is kept, $zip"; exit 1 }
 [IO.File]::Delete($zip)
-''; 'Done. Start the game with Play Beetlejuice.cmd.'
+''; 'Done. Start the game with Play Beetlejuice.cmd.'; "The update file is no longer needed and can be deleted: $Update"
 exit 0
